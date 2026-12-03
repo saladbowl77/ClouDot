@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LED Matrix BLE</title>
+<style>
+  :root { --bg:#111; --fg:#eee; --muted:#888; --card:#1c1c1c; --on:#ff3b30; --off:#2a2a2a; --accent:#0a84ff; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, sans-serif; }
+  main { max-width:640px; margin:0 auto; padding:16px; }
+  h1 { font-size:20px; margin:0 0 12px; }
+  section { background:var(--card); border-radius:12px; padding:14px; margin-bottom:14px; }
+  h2 { font-size:15px; margin:0 0 10px; color:var(--muted); font-weight:600; }
+  button { background:var(--accent); color:#fff; border:0; border-radius:8px; padding:8px 14px; font-size:14px; cursor:pointer; }
+  button.sub { background:#333; }
+  button.sel { background:var(--accent); }
+  button:disabled { opacity:.4; cursor:default; }
+  input[type=text] { flex:1; min-width:0; background:#000; color:var(--fg); border:1px solid #333; border-radius:8px; padding:8px; font-size:15px; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .row + .row { margin-top:8px; }
+  .seg { display:inline-flex; gap:0; }
+  .seg button { border-radius:0; }
+  .seg button:first-child { border-radius:8px 0 0 8px; }
+  .seg button:last-child { border-radius:0 8px 8px 0; }
+  .lbl { width:6.5em; color:var(--muted); font-size:14px; }
+  #status { color:var(--muted); font-size:13px; }
+  #grid { display:grid; gap:3px; margin:10px auto; touch-action:none; user-select:none; }
+  #grid div { aspect-ratio:1; border-radius:50%; background:var(--off); }
+  #grid div.on { background:var(--on); box-shadow:0 0 6px var(--on); }
+  label { font-size:14px; }
+  input[type=range] { flex:1; }
+  #symbols button { min-width:2.4em; padding:6px 8px; font-size:16px; }
+  #log { font:12px ui-monospace, monospace; color:var(--muted); white-space:pre-wrap; max-height:100px; overflow:auto; }
+</style>
+</head>
+<body>
+<main>
+  <h1>LED Matrix 8×16</h1>
+
+  <section>
+    <div class="row">
+      <button id="connect">接続</button>
+      <span id="status">未接続</span>
+    </div>
+  </section>
+
+  <section>
+    <h2>向き</h2>
+    <div class="row">
+      <span class="lbl">置き方</span>
+      <span class="seg">
+        <button class="sub" data-conn id="oriH">横向き</button>
+        <button class="sub" data-conn id="oriV">縦向き</button>
+      </span>
+    </div>
+    <div class="row">
+      <span class="lbl">天地</span>
+      <span class="seg">
+        <button class="sub" data-conn id="flip0">通常</button>
+        <button class="sub" data-conn id="flip1">反転</button>
+      </span>
+    </div>
+    <div class="row">
+      <span class="lbl">流れる向き</span>
+      <span class="seg">
+        <button class="sub" data-conn data-dir="l">左へ</button>
+        <button class="sub" data-conn data-dir="u">上へ</button>
+        <button class="sub" data-conn data-dir="r">右へ</button>
+        <button class="sub" data-conn data-dir="d">下へ</button>
+      </span>
+    </div>
+  </section>
+
+  <section>
+    <h2>文字 (英数字・記号)</h2>
+    <div class="row">
+      <input id="text" type="text" placeholder="I♥U" maxlength="80">
+      <button id="sendText" data-conn>送信</button>
+    </div>
+    <div class="row" id="symbols"></div>
+  </section>
+
+  <section>
+    <h2>お絵かき / 画像</h2>
+    <div id="grid"></div>
+    <div class="row">
+      <button id="sendDraw" data-conn>送信</button>
+      <label class="row"><input type="checkbox" id="live"> リアルタイム</label>
+      <button class="sub" id="clearDraw">クリア</button>
+      <button class="sub" id="invert">反転</button>
+      <button class="sub" id="pickImg">画像を読み込む</button>
+      <input type="file" id="file" accept="image/*" hidden>
+    </div>
+    <div class="row">
+      <label>しきい値</label>
+      <input type="range" id="thresh" min="0" max="255" value="128">
+      <label class="row"><input type="checkbox" id="fit"> 全体を収める</label>
+    </div>
+  </section>
+
+  <section>
+    <h2>設定</h2>
+    <div class="row"><span class="lbl">明るさ</span><input type="range" id="bright" min="0" max="7" value="3"></div>
+    <div class="row"><span class="lbl">スクロール速度</span><input type="range" id="speed" min="20" max="300" value="60" style="direction:rtl"></div>
+    <div class="row">
+      <button class="sub" data-conn data-cmd="/heart">ハート</button>
+      <button class="sub" data-conn data-cmd="/fill">全点灯</button>
+      <button class="sub" data-conn data-cmd="/clear">消灯</button>
+    </div>
+  </section>
+
+  <section><div id="log"></div></section>
+</main>
+
+<script>
+const SVC = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+const RX  = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
+const TX  = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
+
+const $ = id => document.getElementById(id);
+let rx = null, busy = Promise.resolve();
+
+// 表示の向き (デバイスから state を受け取って同期)
+const state = { portrait: false, flipped: false, dir: 'l' };
+let W = 16, H = 8;
+let pixels = new Array(W * H).fill(false);
+let lastImg = null;
+
+function log(s) { const l = $('log'); l.textContent = (s + '\n' + l.textContent).slice(0, 2000); }
+function setConnected(on) {
+  document.querySelectorAll('[data-conn]').forEach(b => b.disabled = !on);
+  $('status').textContent = on ? '接続中' : '未接続';
+  $('connect').textContent = on ? '切断' : '接続';
+}
+setConnected(false);
+
+// 書き込みは直列化 (GATT操作が重なるとエラーになる)
+function write(bytes, withResponse = false) {
+  if (!rx) return Promise.resolve();
+  busy = busy.then(() => withResponse ? rx.writeValueWithResponse(bytes) : rx.writeValueWithoutResponse(bytes))
+             .catch(e => log('送信エラー: ' + e.message));
+  return busy;
+}
+const sendCmd = s => write(new TextEncoder().encode(s), true);  // 長い文字列もOKなよう応答ありで書く
+
+function onNotify(msg) {
+  log('← ' + msg);
+  if (!msg.startsWith('state ')) return;
+  const kv = Object.fromEntries(msg.slice(6).split(' ').map(t => t.split('=')));
+  const portrait = kv.o === 'v';
+  const oriChanged = portrait !== state.portrait;
+  state.portrait = portrait;
+  state.flipped = kv.f === '1';
+  if (kv.d) state.dir = kv.d;
+  if (kv.b) $('bright').value = kv.b;
+  if (kv.s) $('speed').value = kv.s;
+  if (oriChanged) buildGrid();
+  updateOrientUI();
+}
+
+$('connect').onclick = async () => {
+  if (rx) { rx.service.device.gatt.disconnect(); return; }
+  if (!navigator.bluetooth) { alert('このブラウザは Web Bluetooth 非対応です。PC/Android の Chrome で開いてください。'); return; }
+  try {
+    const dev = await navigator.bluetooth.requestDevice({ filters: [{ name: 'LED-Matrix' }], optionalServices: [SVC] });
+    dev.addEventListener('gattserverdisconnected', () => { rx = null; setConnected(false); log('切断'); });
+    const gatt = await dev.gatt.connect();
+    const svc = await gatt.getPrimaryService(SVC);
+    rx = await svc.getCharacteristic(RX);
+    const tx = await svc.getCharacteristic(TX);
+    await tx.startNotifications();
+    tx.addEventListener('characteristicvaluechanged', e => onNotify(new TextDecoder().decode(e.target.value)));
+    setConnected(true);
+    log('接続: ' + dev.name);
+    sendCmd('/state');
+  } catch (e) { log('接続失敗: ' + e.message); }
+};
+
+// ---- 向き ----
+function updateOrientUI() {
+  $('oriH').classList.toggle('sel', !state.portrait);
+  $('oriV').classList.toggle('sel', state.portrait);
+  $('flip0').classList.toggle('sel', !state.flipped);
+  $('flip1').classList.toggle('sel', state.flipped);
+  document.querySelectorAll('[data-dir]').forEach(b => b.classList.toggle('sel', b.dataset.dir === state.dir));
+}
+$('oriH').onclick = () => sendCmd('/o h');
+$('oriV').onclick = () => sendCmd('/o v');
+$('flip0').onclick = () => sendCmd('/f 0');
+$('flip1').onclick = () => sendCmd('/f 1');
+document.querySelectorAll('[data-dir]').forEach(b => b.onclick = () => sendCmd('/d ' + b.dataset.dir));
+
+// 記号パレット (ファームウェアの font5x7.h SYMBOLS と対応)
+const SYMBOLS = '♥♡★♪☺☀◆●○■▲▼←↑→↓✓✕°';
+for (const ch of SYMBOLS) {
+  const b = document.createElement('button');
+  b.className = 'sub'; b.textContent = ch; b.type = 'button';
+  b.onclick = () => {
+    const t = $('text'), st = t.selectionStart ?? t.value.length, en = t.selectionEnd ?? st;
+    t.value = t.value.slice(0, st) + ch + t.value.slice(en);
+    t.focus(); t.selectionStart = t.selectionEnd = st + ch.length;
+  };
+  $('symbols').appendChild(b);
+}
+
+$('sendText').onclick = () => { const t = $('text').value.trim(); if (t) sendCmd(t); };
+$('text').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) $('sendText').click(); });
+document.querySelectorAll('[data-cmd]').forEach(b => b.onclick = () => sendCmd(b.dataset.cmd));
+$('bright').onchange = e => sendCmd('/b ' + e.target.value);
+$('speed').onchange = e => sendCmd('/s ' + e.target.value);
+
+// ---- お絵かきグリッド (向きに合わせて 16x8 / 8x16) ----
+let cells = [];
+function buildGrid() {
+  W = state.portrait ? 8 : 16;
+  H = state.portrait ? 16 : 8;
+  pixels = new Array(W * H).fill(false);
+  const g = $('grid');
+  g.innerHTML = '';
+  g.style.gridTemplateColumns = `repeat(${W}, 1fr)`;
+  g.style.width = state.portrait ? '50%' : '100%';
+  cells = [];
+  for (let i = 0; i < W * H; i++) {
+    const d = document.createElement('div'); d.dataset.i = i; g.appendChild(d); cells.push(d);
+  }
+  if (lastImg) convertImage(); else render();
+}
+function render() { cells.forEach((c, i) => c.classList.toggle('on', pixels[i])); }
+
+// 0x02 + 16バイト: 論理キャンバスを行優先でビット詰め
+function frameBytes() {
+  const b = new Uint8Array(17); b[0] = 0x02;
+  for (let i = 0; i < W * H; i++) if (pixels[i]) b[1 + (i >> 3)] |= 1 << (i & 7);
+  return b;
+}
+let liveTimer = null;
+function changed() {
+  render();
+  if ($('live').checked && rx && !liveTimer) liveTimer = setTimeout(() => { liveTimer = null; write(frameBytes()); }, 60);
+}
+
+let painting = false, paintVal = true;
+function cellAt(e) { const el = document.elementFromPoint(e.clientX, e.clientY); return el && el.parentElement === $('grid') ? +el.dataset.i : -1; }
+$('grid').addEventListener('pointerdown', e => {
+  const i = cellAt(e); if (i < 0) return;
+  painting = true; paintVal = !pixels[i]; pixels[i] = paintVal; changed();
+});
+window.addEventListener('pointermove', e => {
+  if (!painting) return; const i = cellAt(e);
+  if (i >= 0 && pixels[i] !== paintVal) { pixels[i] = paintVal; changed(); }
+});
+window.addEventListener('pointerup', () => painting = false);
+
+$('sendDraw').onclick = () => write(frameBytes());
+$('clearDraw').onclick = () => { pixels.fill(false); lastImg = null; changed(); };
+$('invert').onclick = () => { for (let i = 0; i < pixels.length; i++) pixels[i] = !pixels[i]; changed(); };
+
+// ---- 画像 → W x H ----
+$('pickImg').onclick = () => $('file').click();
+$('file').onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  const img = new Image();
+  img.onload = () => { lastImg = img; convertImage(); };
+  img.src = URL.createObjectURL(f);
+  e.target.value = '';
+};
+$('thresh').oninput = () => lastImg && convertImage();
+$('fit').onchange = () => lastImg && convertImage();
+
+function convertImage() {
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  const iw = lastImg.width, ih = lastImg.height;
+  const s = $('fit').checked ? Math.min(W / iw, H / ih) : Math.max(W / iw, H / ih);
+  const dw = iw * s, dh = ih * s;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(lastImg, (W - dw) / 2, (H - dh) / 2, dw, dh);
+  const d = ctx.getImageData(0, 0, W, H).data;
+  const th = +$('thresh').value;
+  for (let i = 0; i < W * H; i++) {
+    const a = d[i * 4 + 3] / 255;
+    const lum = (0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]) * a;
+    pixels[i] = lum > th;
+  }
+  changed();
+}
+
+buildGrid();
+updateOrientUI();
+</script>
+</body>
+</html>
