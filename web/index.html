@@ -122,7 +122,9 @@ const $ = id => document.getElementById(id);
 let rx = null, busy = Promise.resolve();
 
 // 表示の向き (デバイスから state を受け取って同期)
-const state = { portrait: false, flipped: false, dir: 'l' };
+// お絵かきできる帯 (見える段): 論理座標での開始位置 band (横置き: y / 縦置き: x) と段数 rows。
+// デバイスが v= / n= で教えてくれる
+const state = { portrait: false, flipped: false, dir: 'l', band: 1, rows: 6 };
 let W = 16, H = 8;
 let pixels = new Array(W * H).fill(false);
 let lastImg = null;
@@ -155,7 +157,10 @@ function onNotify(msg) {
   if (kv.d) state.dir = kv.d;
   if (kv.b) $('bright').value = kv.b;
   if (kv.s) $('speed').value = kv.s;
-  if (oriChanged) buildGrid();
+  if (kv.v) state.band = +kv.v;
+  const rowsChanged = kv.n && +kv.n !== state.rows;
+  if (kv.n) state.rows = +kv.n;
+  if (oriChanged || rowsChanged) buildGrid();
   updateOrientUI();
 }
 
@@ -210,16 +215,16 @@ document.querySelectorAll('[data-cmd]').forEach(b => b.onclick = () => sendCmd(b
 $('bright').onchange = e => sendCmd('/b ' + e.target.value);
 $('speed').onchange = e => sendCmd('/s ' + e.target.value);
 
-// ---- お絵かきグリッド (向きに合わせて 16x8 / 8x16) ----
+// ---- お絵かきグリッド (見える帯だけ: 横置き 16x6 / 縦置き 6x16) ----
 let cells = [];
 function buildGrid() {
-  W = state.portrait ? 8 : 16;
-  H = state.portrait ? 16 : 8;
+  W = state.portrait ? state.rows : 16;
+  H = state.portrait ? 16 : state.rows;
   pixels = new Array(W * H).fill(false);
   const g = $('grid');
   g.innerHTML = '';
   g.style.gridTemplateColumns = `repeat(${W}, 1fr)`;
-  g.style.width = state.portrait ? '50%' : '100%';
+  g.style.width = state.portrait ? (state.rows / 16 * 100) + '%' : '100%';
   cells = [];
   for (let i = 0; i < W * H; i++) {
     const d = document.createElement('div'); d.dataset.i = i; g.appendChild(d); cells.push(d);
@@ -228,10 +233,17 @@ function buildGrid() {
 }
 function render() { cells.forEach((c, i) => c.classList.toggle('on', pixels[i])); }
 
-// 0x02 + 16バイト: 論理キャンバスを行優先でビット詰め
+// 0x02 + 16バイト: 論理キャンバス (横置き 16x8 / 縦置き 8x16) を行優先でビット詰め。
+// グリッドは見える帯の部分なので、帯の位置にずらして入れる
 function frameBytes() {
   const b = new Uint8Array(17); b[0] = 0x02;
-  for (let i = 0; i < W * H; i++) if (pixels[i]) b[1 + (i >> 3)] |= 1 << (i & 7);
+  const CW = state.portrait ? 8 : 16;
+  const ox = state.portrait ? state.band : 0, oy = state.portrait ? 0 : state.band;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    if (!pixels[y * W + x]) continue;
+    const i = (y + oy) * CW + (x + ox);
+    b[1 + (i >> 3)] |= 1 << (i & 7);
+  }
   return b;
 }
 let liveTimer = null;

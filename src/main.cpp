@@ -10,6 +10,10 @@
 //     /f 0 | 1    天地反転 (180°回転)
 //     /d l|u|r|d  文字の流れる向き: 左へ / 上へ / 右へ / 下へ
 //                 (左右: 文字を横に並べて流す / 上下: 文字を縦に積んで流す)
+//   ケースで上下が隠れるので、表示は物理的に上から数えた帯に収める:
+//     文字 (高さ5段の3x5フォント)・ハート → 2〜6段目の5段
+//     ドット絵 → 2〜7段目の6段 (Webページはこの帯の部分だけ描ける)
+//   ドット絵は論理キャンバス全体を送るので、帯の外に描いても見えない
 //     /heart /fill /clear
 //     /state      現在の設定を返す
 //     /help
@@ -20,7 +24,8 @@
 //
 // ボタン (D1 - GND):
 //   電源オフ中に長押し → 電源オン
-//   電源オン中に短押し → BLE オン/オフ (オン中は隅のドットが点滅、未接続のまま3分で自動オフ)
+//   電源オン中に短押し → BLE オン/オフ ("BT" → "ON"/"OFF" とパッと表示。
+//                        オン中は文字の右上のドットが点滅、未接続のまま3分で自動オフ)
 //   電源オン中に長押し → 電源オフ (表示を消して deep sleep。充電はオフのままでもOK)
 //   ※ USB/電池をつないだ直後の起動 (コールドブート) は BLE オンで起動する
 #include <Arduino.h>
@@ -30,6 +35,7 @@
 #include "esp_sleep.h"
 #include "driver/gpio.h"
 #include "font5x7.h"
+#include "font3x5.h"
 
 // ===== 配線 =====
 static const int PIN_DIN  = D4; // モジュールの SDA (C3:GPIO6 / C6:GPIO22)
@@ -87,6 +93,10 @@ static bool flipped  = false;  // 天地反転
 static char dir      = 'l';    // 流れる向き: l/u/r/d
 static uint8_t brightness = 3;
 static uint16_t scrollMs = 60;
+static const uint8_t fontH = 5;  // 文字の高さ: 5 (3x5フォント)。7 にすると 5x7 フォント
+// 帯: 物理的な段 (横置き・天地反転なしで上から数えた py) ROW0 から ROWS 段
+static const int VIS_ROW0 = 1, VIS_ROWS = 5;    // 文字・ハート
+static const int DRAW_ROW0 = 1, DRAW_ROWS = 6;  // ドット絵
 static Preferences prefs;
 
 static int LW() { return portrait ? 8 : 16; }
@@ -101,8 +111,21 @@ static void cSet(int x, int y) {
   canvas[i >> 3] |= 1 << (i & 7);
 }
 static bool cGet(int x, int y) {
+  if (x < 0 || y < 0 || x >= LW() || y >= LH()) return false;
   int i = y * LW() + x;
   return (canvas[i >> 3] >> (i & 7)) & 1;
+}
+static void shiftCanvas(int dx, int dy) {
+  uint8_t old[16];
+  memcpy(old, canvas, sizeof(old));
+  memset(canvas, 0, sizeof(canvas));
+  for (int y = 0; y < LH(); y++)
+    for (int x = 0; x < LW(); x++) {
+      int sx = x - dx, sy = y - dy;
+      if (sx < 0 || sy < 0 || sx >= LW() || sy >= LH()) continue;
+      int i = sy * LW() + sx;
+      if ((old[i >> 3] >> (i & 7)) & 1) cSet(x, y);
+    }
 }
 
 static bool bleOn = false;
@@ -114,8 +137,9 @@ static void mapXY(int x, int y, int &px, int &py) {
   if (flipped)   { px = 15 - px; py = 7 - py; }
 }
 
-// BLE オン中は右上のドットを 0.5秒ごとに反転させて知らせる
+// BLE オン中は右上 (文字の位置を指定していれば文字帯の右上) のドットを 0.5秒ごとに反転させて知らせる
 static bool bleDotPhase() { return bleOn && (millis() / 500) % 2; }
+static void dotXY(int &x, int &y);
 
 // 論理キャンバス → 物理バッファ → 表示
 static void present() {
@@ -128,7 +152,7 @@ static void present() {
       buf[px] |= 1 << py;
     }
   }
-  if (bleDotPhase()) { mapXY(LW() - 1, 0, px, py); buf[px] ^= 1 << py; }
+  if (bleDotPhase()) { int x, y; dotXY(x, y); mapXY(x, y, px, py); buf[px] ^= 1 << py; }
   show();
 }
 
@@ -137,9 +161,8 @@ enum Content : uint8_t { C_TEXT, C_HEART, C_FILL, C_CLEAR, C_FRAME };
 static Content content = C_TEXT;
 static String curText = "HELLO BLE!";
 
-static const uint8_t HEART8[8] = {
-  0b00001100, 0b00011110, 0b00111110, 0b01111100,
-  0b01111100, 0b00111110, 0b00011110, 0b00001100,
+static const uint8_t HEART5[5] = {  // 5x5, 各バイト=1列, bit0が上
+  0b00110, 0b01111, 0b11110, 0b01111, 0b00110,
 };
 
 // 流れる向きから決まる軸
@@ -148,14 +171,61 @@ static bool rev()   { return dir == 'r' || dir == 'd'; }   // 右/下へ?
 static int  axisLen()  { return horiz() ? LW() : LH(); }   // スクロール軸の長さ
 static int  crossLen() { return horiz() ? LH() : LW(); }   // 直交軸の長さ
 
+// 見える帯の論理座標での開始位置。帯の向きは 横置き: y方向 / 縦置き: x方向
+//   横置き: y = py (天地反転: 7-py)   縦置き: x = 7-py (天地反転: py)
+static int bandStart(int row0 = VIS_ROW0, int rows = VIS_ROWS) {
+  bool reversed = portrait != flipped;
+  return reversed ? 8 - row0 - rows : row0;
+}
+static int drawBandStart() { return bandStart(DRAW_ROW0, DRAW_ROWS); }
+static bool bandOnY() { return !portrait; }
+// 直交方向に size ドットのものを置くときの開始位置 (帯と同じ向きなら帯の中、違えば中央)
+static int crossOff(int size) {
+  bool crossIsY = horiz();
+  if (crossIsY == bandOnY()) return bandStart() + (VIS_ROWS - size) / 2;
+  return (crossLen() - size) / 2;
+}
+// BLE 点滅ドット: 右端の、物理的に上から3段目 (DOT_ROW0 から 5段の帯の右上)
+static const int DOT_ROW0 = 2;
+static void dotXY(int &x, int &y) {
+  int st = bandStart(DOT_ROW0, VIS_ROWS);
+  if (bandOnY()) { x = LW() - 1; y = st; }
+  else           { x = st + VIS_ROWS - 1; y = 0; }
+}
+
+// 1文字分の列データ (高さ fontH, bit0が上) を cols に入れて幅を返す
+static int glyphCols(uint32_t cp, uint8_t cols[5]) {
+  if (fontH == 5) {
+    if (cp >= 0x20 && cp <= 0x7E) {
+      const uint8_t *g = FONT3x5[cp - 0x20];
+      memcpy(cols, g + 1, 5);
+      return g[0];
+    }
+    const uint8_t *g = glyphFor(cp);
+    if (!g) { const uint8_t *q = FONT3x5['?' - 0x20]; memcpy(cols, q + 1, 5); return q[0]; }
+    // 記号は 5x7 から一番多くのドットが残る 5段を切り出す
+    int best = 0, bestCnt = -1;
+    for (int sh = 0; sh <= 2; sh++) {
+      int cnt = 0;
+      for (int k = 0; k < 5; k++) cnt += __builtin_popcount((g[k] >> sh) & 0x1F);
+      if (cnt > bestCnt) { bestCnt = cnt; best = sh; }
+    }
+    for (int k = 0; k < 5; k++) cols[k] = (g[k] >> best) & 0x1F;
+    return 5;
+  }
+  const uint8_t *g = glyphFor(cp);
+  if (!g) g = FONT5x7['?' - 0x20];  // 未対応の文字 (日本語など) は '?'
+  memcpy(cols, g, 5);
+  return 5;
+}
+
 // テキストを「ライン」の列に展開する。
 // ライン = スクロール軸に直交する1列(左右に流す時) or 1行(上下に流す時)
 static uint16_t strip[1536];
 static int stripLen = 0;
 
-static void buildStrip() {
+static void buildStrip(const String &s) {
   stripLen = 0;
-  const String &s = curText;
   const int maxLen = sizeof(strip) / sizeof(strip[0]);
   for (size_t i = 0; i < s.length() && stripLen + 9 < maxLen; i++) {
     // UTF-8 デコード
@@ -165,16 +235,16 @@ static void buildStrip() {
     if (extra) cp = c & (0x3F >> extra);
     for (int e = 0; e < extra && i + 1 < s.length(); e++) cp = (cp << 6) | ((uint8_t)s[++i] & 0x3F);
     if (cp < 0x20 || cp == 0xFE0F || cp == 0xFE0E || cp == 0x200D) continue;  // 制御文字・絵文字の異体字セレクタ等は無視
-    const uint8_t *g = glyphFor(cp);
-    if (!g) g = FONT5x7['?' - 0x20];  // 未対応の文字 (日本語など) は '?'
-    if (horiz()) {  // 文字を横に並べる: 1列ずつ、7pxを中央寄せ
-      int off = (crossLen() - 7) / 2;
-      for (int k = 0; k < 5; k++) strip[stripLen++] = (uint16_t)g[k] << off;
-    } else {        // 文字を縦に積む: 1行ずつ、5pxを中央寄せ
-      int off = (crossLen() - 5) / 2;
-      for (int r = 0; r < 7; r++) {
+    uint8_t g[5];
+    int w = glyphCols(cp, g);
+    if (horiz()) {  // 文字を横に並べる: 1列ずつ、文字の帯に置く
+      int off = crossOff(fontH);
+      for (int k = 0; k < w; k++) strip[stripLen++] = (uint16_t)g[k] << off;
+    } else {        // 文字を縦に積む: 1行ずつ、横方向は中央寄せ
+      int off = crossOff(w);
+      for (int r = 0; r < fontH; r++) {
         uint16_t line = 0;
-        for (int k = 0; k < 5; k++) if ((g[k] >> r) & 1) line |= 1 << (k + off);
+        for (int k = 0; k < w; k++) if ((g[k] >> r) & 1) line |= 1 << (k + off);
         strip[stripLen++] = line;
       }
     }
@@ -194,29 +264,66 @@ static bool scrolling = false;
 static int scrollPos = 0;
 static uint32_t lastStep = 0;
 
-// コンテンツ or 向きが変わったら呼ぶ
+// strip を表示する。収まるなら中央に静止表示、収まらなければスクロール開始
+static void showStrip() {
+  if (stripLen <= axisLen()) {
+    scrolling = false;
+    cClear();
+    int off = (axisLen() - stripLen) / 2;
+    for (int i = 0; i < stripLen; i++) drawLine(off + i, strip[i]);
+    present();
+  } else {
+    scrolling = true;
+    scrollPos = 0;
+    lastStep = 0;
+  }
+}
+
+// ===== お知らせ表示 ("BT" → "ON") =====
+// ページを順にパッと切り替えて表示し、終わったら元のコンテンツに戻る。
+// 収まらないページは1回スクロール
+static const uint32_t NOTICE_HOLD_MS[2] = {800, 1500};
+static bool noticeOn = false;
+static const char *noticePages[2];
+static int noticePage = 0;
+static uint32_t noticeUntil = 0;  // 静止ページの終了時刻 (スクロール中は 0)
+
+static void noticeShowPage() {
+  buildStrip(noticePages[noticePage]);
+  showStrip();
+  noticeUntil = scrolling ? 0 : millis() + NOTICE_HOLD_MS[noticePage];
+}
+
+static void renderContent();
+static void noticeNext() {
+  if (++noticePage < 2) noticeShowPage();
+  else renderContent();  // noticeOn も解除される
+}
+
+static void showNotice(const char *line1, const char *line2) {
+  noticePages[0] = line1;
+  noticePages[1] = line2;
+  noticePage = 0;
+  noticeOn = true;
+  noticeShowPage();
+}
+
+// コンテンツ or 向きが変わったら呼ぶ (お知らせ表示中なら打ち切る)
 static void renderContent() {
+  noticeOn = false;
   scrolling = false;
   switch (content) {
     case C_TEXT:
-      buildStrip();
-      if (stripLen <= axisLen()) {  // 収まるなら中央に静止表示
-        cClear();
-        int off = (axisLen() - stripLen) / 2;
-        for (int i = 0; i < stripLen; i++) drawLine(off + i, strip[i]);
-        present();
-      } else {
-        scrolling = true;
-        scrollPos = 0;
-        lastStep = 0;
-      }
+      buildStrip(curText);
+      showStrip();
       break;
     case C_HEART: {
       cClear();
-      int ox = (LW() - 8) / 2, oy = (LH() - 8) / 2;
-      for (int k = 0; k < 8; k++)
-        for (int r = 0; r < 8; r++)
-          if ((HEART8[k] >> r) & 1) cSet(ox + k, oy + r);
+      int ox = bandOnY() ? (LW() - 5) / 2 : bandStart();
+      int oy = bandOnY() ? bandStart() : (LH() - 5) / 2;
+      for (int k = 0; k < 5; k++)
+        for (int r = 0; r < 5; r++)
+          if ((HEART5[k] >> r) & 1) cSet(ox + k, oy + r);
       present();
       break;
     }
@@ -224,6 +331,10 @@ static void renderContent() {
     case C_CLEAR: cClear(); present(); break;
     case C_FRAME: present(); break;
   }
+}
+
+static void updateNotice() {
+  if (noticeOn && !scrolling && (int32_t)(millis() - noticeUntil) >= 0) noticeNext();
 }
 
 static void updateScroll() {
@@ -241,6 +352,7 @@ static void updateScroll() {
   }
   present();
   scrollPos = (scrollPos + 1) % total;
+  if (noticeOn && scrollPos == 0) noticeNext();  // お知らせは1回流したら次へ
 }
 
 // 表示内容の保存 (リアルタイム描画でフラッシュを酷使しないよう、変更から2秒後にまとめて書く)
@@ -289,7 +401,7 @@ static void reply(const String &s) {
 
 static void replyState() {
   reply(String("state o=") + (portrait ? "v" : "h") + " f=" + (flipped ? "1" : "0") +
-        " d=" + dir + " b=" + brightness + " s=" + scrollMs);
+        " d=" + dir + " b=" + brightness + " s=" + scrollMs + " v=" + drawBandStart() + " n=" + DRAW_ROWS);
 }
 
 class ServerCB : public BLEServerCallbacks {
@@ -337,17 +449,17 @@ static void bleStart() {
   bleOn = true;
   bleIdleSince = millis();
   Serial.println("BLE on");
-  present();
+  showNotice("BT", "ON");
 }
 
-static void bleStop() {
+static void bleStop(bool notice = true) {
   if (!bleOn) return;
   bleOn = false;
   bleConnected = false;
   txChar = nullptr;
   BLEDevice::deinit(false);
   Serial.println("BLE off");
-  present();
+  if (notice) showNotice("BT", "OFF"); else present();
 }
 
 // ================= 電源 =================
@@ -373,7 +485,8 @@ static void enterDeepSleep() {
 static void powerOff() {
   Serial.println("power off");
   if (contentDirty) saveContent();
-  bleStop();
+  noticeOn = false;
+  bleStop(false);
   tmCommand(0x80);  // 表示OFF
   while (digitalRead(PIN_BTN) == LOW) delay(10);  // 離すまで待つ (押したままだと即起床するので)
   delay(50);
@@ -414,7 +527,13 @@ static void handleText(String s) {
     }
     saveSettings(); replyState();
   } else if (cmd == "/f") {
+    int oldBand = drawBandStart();
     flipped = arg.length() ? (arg == "1") : !flipped;
+    if (content == C_FRAME && drawBandStart() != oldBand) {  // ドット絵が見える帯からずれないように平行移動
+      int d = drawBandStart() - oldBand;
+      shiftCanvas(bandOnY() ? 0 : d, bandOnY() ? d : 0);
+      markContentDirty();
+    }
     renderContent();
     saveSettings(); replyState();
   } else if (cmd == "/d") {
@@ -485,7 +604,7 @@ static void handleButton() {
 // AiP1640 は MCU が寝ていても表示を保持するので、表示は消えない。
 static void idleSleep() {
   bool usb = (bool)Serial;  // USB ホストにつながっている間は寝ない (シリアル/書き込みが切れるので)
-  if (bleOn || usb || contentDirty || digitalRead(PIN_BTN) == LOW) { delay(1); return; }
+  if (bleOn || usb || contentDirty || noticeOn || digitalRead(PIN_BTN) == LOW) { delay(1); return; }
   esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
   if (scrolling) {
     int32_t remain = (int32_t)scrollMs - (int32_t)(millis() - lastStep);
@@ -563,6 +682,7 @@ void loop() {
   lastPhase = bleDotPhase();
 
   updateScroll();
+  updateNotice();
   saveContentIfIdle();
   idleSleep();
 }
