@@ -487,9 +487,16 @@ static void powerOff() {
   if (contentDirty) saveContent();
   noticeOn = false;
   bleStop(false);
-  tmCommand(0x80);  // 表示OFF
   while (digitalRead(PIN_BTN) == LOW) delay(10);  // 離すまで待つ (押したままだと即起床するので)
   delay(50);
+  // AiP1640 はコマンドを取りこぼすことがあるので、表示データを全部 0 にしてから
+  // 表示OFF を何度か送る (OFF を取りこぼしても真っ暗になるように)
+  memset(buf, 0, sizeof(buf));
+  for (int i = 0; i < 3; i++) {
+    show();
+    tmCommand(0x80);  // 表示OFF
+    delay(2);
+  }
   enterDeepSleep();
 }
 
@@ -645,7 +652,7 @@ void setup() {
   if (!strchr("lurd", dir)) dir = 'l';
   brightness = prefs.getUChar("bright", 3);
   scrollMs   = prefs.getUShort("speed", 60);
-  curText    = prefs.getString("text", "HELLO BLE!");
+  curText    = prefs.getString("text", "HELLO OMMF 2026♥");
   content    = (Content)prefs.getUChar("content", C_TEXT);
   if (content > C_FRAME) content = C_TEXT;
   if (content == C_FRAME && prefs.getBytes("canvas", canvas, sizeof(canvas)) != sizeof(canvas)) content = C_CLEAR;
