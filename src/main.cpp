@@ -1,7 +1,7 @@
-// AiP1640 (TM1640互換) 8x16 LED Matrix + BLE 制御
+// ClouDot (クラウドット) — AiP1640 (TM1640互換) 8x16 LED Matrix + BLE 制御
 // 注意: 基板の SDA/SCL 表記は I2C ではなく、TM1640 独自の2線式 (DIN/SCLK)。
 //
-// BLE: Nordic UART Service (NUS) 互換。デバイス名 "LED-Matrix"
+// BLE: Nordic UART Service (NUS) 互換。デバイス名 "ClouDot"
 //   テキスト (ASCII + ♥★♪☺→ などの記号, UTF-8) を書き込むと表示 (収まらなければスクロール)
 //   コマンド:
 //     /b 0-7      明るさ
@@ -427,7 +427,7 @@ static ServerCB serverCB;
 static RxCB rxCB;
 
 static void setupBLE() {
-  BLEDevice::init("LED-Matrix");
+  BLEDevice::init("ClouDot");
   BLEDevice::setMTU(247);
   BLEServer *server = BLEDevice::createServer();
   server->setCallbacks(&serverCB);

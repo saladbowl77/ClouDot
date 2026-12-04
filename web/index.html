@@ -3,115 +3,265 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>LED Matrix BLE</title>
+<title>ClouDot</title>
 <style>
-  :root { --bg:#111; --fg:#eee; --muted:#888; --card:#1c1c1c; --on:#ff3b30; --off:#2a2a2a; --accent:#0a84ff; }
-  * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, sans-serif; }
-  main { max-width:640px; margin:0 auto; padding:16px; }
-  h1 { font-size:20px; margin:0 0 12px; }
-  section { background:var(--card); border-radius:12px; padding:14px; margin-bottom:14px; }
-  h2 { font-size:15px; margin:0 0 10px; color:var(--muted); font-weight:600; }
-  button { background:var(--accent); color:#fff; border:0; border-radius:8px; padding:8px 14px; font-size:14px; cursor:pointer; }
-  button.sub { background:#333; }
-  button.sel { background:var(--accent); }
-  button:disabled { opacity:.4; cursor:default; }
-  input[type=text] { flex:1; min-width:0; background:#000; color:var(--fg); border:1px solid #333; border-radius:8px; padding:8px; font-size:15px; }
-  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
-  .row + .row { margin-top:8px; }
-  .seg { display:inline-flex; gap:0; }
-  .seg button { border-radius:0; }
-  .seg button:first-child { border-radius:8px 0 0 8px; }
-  .seg button:last-child { border-radius:0 8px 8px 0; }
-  .lbl { width:6.5em; color:var(--muted); font-size:14px; }
-  #status { color:var(--muted); font-size:13px; }
-  #grid { display:grid; gap:3px; margin:10px auto; touch-action:none; user-select:none; }
-  #grid div { aspect-ratio:1; border-radius:50%; background:var(--off); }
-  #grid div.on { background:var(--on); box-shadow:0 0 6px var(--on); }
-  label { font-size:14px; }
-  input[type=range] { flex:1; }
-  #symbols button { min-width:2.4em; padding:6px 8px; font-size:16px; }
-  #log { font:12px ui-monospace, monospace; color:var(--muted); white-space:pre-wrap; max-height:100px; overflow:auto; }
+  /* Design tokens — after rkwt.me */
+  :root {
+    --c-bg: #f5f5f3;
+    --c-ink: #1a1a1a;
+    --c-body: #444;
+    --c-muted: #777;
+    --c-faint: rgba(26, 26, 26, 0.12);
+    --c-error: #b3261e;
+    --c-led: #ff3b30;
+
+    --font: "Helvetica Neue", Arial, "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
+    --font-mono: ui-monospace, "SF Mono", Menlo, "Hiragino Kaku Gothic ProN", monospace;
+
+    --fs-hero: 5rem;
+    --fs-h2: 2.5rem;
+    --fs-title: 1.2rem;
+    --fs-body: 0.85rem;
+    --fs-small: 0.8rem;
+    --fs-label: 0.7rem;
+
+    --track-wide: 0.08em;
+    --track-display: 0.02em;
+
+    --rule: 1px solid var(--c-ink);
+    --max-w: 960px;
+    --gutter: 1.5rem;
+    --ease: 0.15s;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--font); line-height: 1.6;
+    color: var(--c-ink); background-color: var(--c-bg);
+    -webkit-font-smoothing: antialiased;
+  }
+  button, input { font: inherit; color: inherit; }
+  [hidden] { display: none !important; }
+
+  .page { min-height: 100lvh; display: flex; flex-direction: column; }
+  .container { max-width: var(--max-w); margin: 0 auto; padding: 0 var(--gutter); width: 100%; }
+
+  /* Header */
+  header nav { display: flex; align-items: center; justify-content: space-between; gap: 1.5rem; padding: 1.25rem var(--gutter); }
+  .nav-title { font-size: 0.85rem; letter-spacing: var(--track-wide); }
+  .nav-right { display: flex; align-items: center; gap: 1.5rem; }
+  #status { font-size: var(--fs-small); color: var(--c-muted); letter-spacing: 0.04em; }
+  #status::before {
+    content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 0.5rem;
+    border-radius: 50%; border: 1px solid var(--c-muted); vertical-align: middle;
+  }
+  .is-connected #status { color: var(--c-ink); }
+  .is-connected #status::before { background: var(--c-ink); border-color: var(--c-ink); }
+  .rule { height: 1px; background: var(--c-ink); }
+
+  /* Main */
+  main { flex: 1; padding-top: 3rem; padding-bottom: 4rem; }
+  .hero { padding: 4rem 0 3rem; }
+  .hero h1 { font-size: var(--fs-hero); font-weight: 300; letter-spacing: var(--track-display); line-height: 1; }
+  .hero-sub { margin-top: 1.25rem; font-size: var(--fs-body); color: var(--c-muted); letter-spacing: 0.04em; }
+  .line { height: 1px; background: var(--c-ink); margin-bottom: 3rem; }
+
+  .block { margin-bottom: 3rem; }
+  .block h2 { font-size: var(--fs-h2); font-weight: 300; letter-spacing: var(--track-display); line-height: 1.2; margin-bottom: 1.5rem; }
+  .block h2 .label { margin-left: 1rem; vertical-align: middle; }
+  .label, .lbl { font-size: var(--fs-label); letter-spacing: var(--track-wide); text-transform: uppercase; color: var(--c-muted); }
+
+  .row { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; }
+  .rows > .row { padding: 0.9rem 0; border-top: 1px solid var(--c-faint); }
+  .rows > .row:last-child { border-bottom: 1px solid var(--c-faint); }
+  .row + .row { margin-top: 1rem; }
+  .rows > .row + .row { margin-top: 0; }
+  .lbl { width: 8rem; flex-shrink: 0; }
+
+  /* Buttons */
+  button {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-height: 2.75rem; padding: 0 1.5rem;
+    background: var(--c-ink); color: var(--c-bg);
+    border: var(--rule); border-radius: 0; cursor: pointer;
+    font-size: var(--fs-small); letter-spacing: var(--track-wide);
+    transition: opacity var(--ease), background-color var(--ease), color var(--ease);
+  }
+  button:hover { opacity: 0.75; }
+  button.sub { background: transparent; color: var(--c-ink); min-height: 2.25rem; padding: 0 1rem; }
+  button.sub:hover { opacity: 1; background: var(--c-ink); color: var(--c-bg); }
+  button:disabled, button:disabled:hover { opacity: 0.3; cursor: default; background: transparent; color: var(--c-ink); }
+  button:not(.sub):disabled { background: var(--c-ink); color: var(--c-bg); }
+  #connect { min-height: 0; padding: 0.3rem 0.8rem; background: transparent; color: var(--c-ink); }
+  #connect:hover { opacity: 1; background: var(--c-ink); color: var(--c-bg); }
+
+  /* Segmented toggle */
+  .seg { display: inline-flex; border: var(--rule); }
+  .seg button { border: 0; min-height: 0; padding: 0.35rem 0.9rem; letter-spacing: 0.04em; }
+  .seg button + button { border-left: var(--rule); }
+  .seg button.sel { background: var(--c-ink); color: var(--c-bg); }
+  .seg button.sel:disabled { opacity: 0.3; }
+
+  /* Text input */
+  .text-row { border-bottom: var(--rule); gap: 1.5rem; }
+  input[type=text] {
+    flex: 1; min-width: 0; padding: 0.6rem 0; border: 0; border-radius: 0;
+    background: transparent; outline: none; font-size: var(--fs-title);
+  }
+  input[type=text]::placeholder { color: var(--c-muted); }
+  .text-row button { margin-bottom: 0.5rem; }
+  #symbols { gap: 0; margin-top: 1.25rem; padding: 1px 0 0 1px; }
+  #symbols button {
+    min-width: 2.75rem; min-height: 2.75rem; padding: 0; margin: -1px 0 0 -1px;
+    font-size: 1rem; letter-spacing: 0;
+  }
+
+  /* Range */
+  input[type=range] { flex: 1; min-width: 8rem; appearance: none; background: transparent; height: 1.5rem; cursor: pointer; }
+  input[type=range]::-webkit-slider-runnable-track { height: 1px; background: var(--c-ink); }
+  input[type=range]::-moz-range-track { height: 1px; background: var(--c-ink); }
+  input[type=range]::-webkit-slider-thumb { appearance: none; width: 0.9rem; height: 0.9rem; margin-top: -0.45rem; background: var(--c-ink); border-radius: 0; }
+  input[type=range]::-moz-range-thumb { width: 0.9rem; height: 0.9rem; background: var(--c-ink); border: 0; border-radius: 0; }
+
+  /* Checkbox */
+  .check { display: inline-flex; gap: 0.6rem; align-items: center; font-size: var(--fs-small); color: var(--c-body); cursor: pointer; }
+  .check input { appearance: none; flex-shrink: 0; width: 0.9rem; height: 0.9rem; border: var(--rule); border-radius: 0; background: transparent; cursor: pointer; }
+  .check input:checked { background: var(--c-ink); box-shadow: inset 0 0 0 2px var(--c-bg); }
+
+  /* Drawing grid: the panel itself stays dark like the hardware */
+  .panel { background: var(--c-ink); padding: 1.5rem; }
+  #grid { display: grid; gap: 4px; margin: 0 auto; touch-action: none; user-select: none; }
+  #grid div { aspect-ratio: 1; border-radius: 50%; background: rgba(245, 245, 243, 0.08); }
+  #grid div.on { background: var(--c-led); box-shadow: 0 0 8px var(--c-led); }
+  .draw-tools { margin-top: 1.25rem; }
+  .draw-tools .spacer { flex: 1; }
+
+  /* Log */
+  #log {
+    font-family: var(--font-mono); font-size: var(--fs-label); color: var(--c-muted);
+    white-space: pre-wrap; max-height: 8rem; overflow: auto;
+    border-top: 1px solid var(--c-faint); padding-top: 0.75rem;
+  }
+
+  footer { padding-bottom: 2rem; }
+  footer small { display: block; padding-top: 1rem; font-size: 0.75rem; color: var(--c-muted); letter-spacing: 0.05em; }
+
+  @media (max-width: 640px) {
+    :root { --fs-hero: 3rem; --fs-h2: 2rem; }
+    .lbl { width: 100%; }
+    .panel { padding: 1rem; }
+    #grid { gap: 3px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; }
+  }
 </style>
 </head>
 <body>
-<main>
-  <h1>LED Matrix 8×16</h1>
+<div class="page">
+  <header>
+    <nav class="container">
+      <span class="nav-title">ClouDot</span>
+      <div class="nav-right">
+        <span id="status">未接続</span>
+        <button id="connect">接続</button>
+      </div>
+    </nav>
+    <div class="rule"></div>
+  </header>
 
-  <section>
-    <div class="row">
-      <button id="connect">接続</button>
-      <span id="status">未接続</span>
-    </div>
-  </section>
+  <main class="container">
+    <section class="hero">
+      <h1>ClouDot</h1>
+      <p class="hero-sub">クラウドット — 8×16 のLEDマトリクスを Bluetooth で操作します。</p>
+    </section>
 
-  <section>
-    <h2>向き</h2>
-    <div class="row">
-      <span class="lbl">置き方</span>
-      <span class="seg">
-        <button class="sub" data-conn id="oriH">横向き</button>
-        <button class="sub" data-conn id="oriV">縦向き</button>
-      </span>
-    </div>
-    <div class="row">
-      <span class="lbl">天地</span>
-      <span class="seg">
-        <button class="sub" data-conn id="flip0">通常</button>
-        <button class="sub" data-conn id="flip1">反転</button>
-      </span>
-    </div>
-    <div class="row">
-      <span class="lbl">流れる向き</span>
-      <span class="seg">
-        <button class="sub" data-conn data-dir="l">左へ</button>
-        <button class="sub" data-conn data-dir="u">上へ</button>
-        <button class="sub" data-conn data-dir="r">右へ</button>
-        <button class="sub" data-conn data-dir="d">下へ</button>
-      </span>
-    </div>
-  </section>
+    <div class="line"></div>
 
-  <section>
-    <h2>文字 (英数字・記号)</h2>
-    <div class="row">
-      <input id="text" type="text" placeholder="I♥U" maxlength="80">
-      <button id="sendText" data-conn>送信</button>
-    </div>
-    <div class="row" id="symbols"></div>
-  </section>
+    <section class="block">
+      <h2>Orientation<span class="label">向き</span></h2>
+      <div class="rows">
+        <div class="row">
+          <span class="lbl">置き方</span>
+          <span class="seg">
+            <button class="sub" data-conn id="oriH">横向き</button>
+            <button class="sub" data-conn id="oriV">縦向き</button>
+          </span>
+        </div>
+        <div class="row">
+          <span class="lbl">天地</span>
+          <span class="seg">
+            <button class="sub" data-conn id="flip0">通常</button>
+            <button class="sub" data-conn id="flip1">反転</button>
+          </span>
+        </div>
+        <div class="row">
+          <span class="lbl">流れる向き</span>
+          <span class="seg">
+            <button class="sub" data-conn data-dir="l">左へ</button>
+            <button class="sub" data-conn data-dir="u">上へ</button>
+            <button class="sub" data-conn data-dir="r">右へ</button>
+            <button class="sub" data-conn data-dir="d">下へ</button>
+          </span>
+        </div>
+      </div>
+    </section>
 
-  <section>
-    <h2>お絵かき / 画像</h2>
-    <div id="grid"></div>
-    <div class="row">
-      <button id="sendDraw" data-conn>送信</button>
-      <label class="row"><input type="checkbox" id="live"> リアルタイム</label>
-      <button class="sub" id="clearDraw">クリア</button>
-      <button class="sub" id="invert">反転</button>
-      <button class="sub" id="pickImg">画像を読み込む</button>
-      <input type="file" id="file" accept="image/*" hidden>
-    </div>
-    <div class="row">
-      <label>しきい値</label>
-      <input type="range" id="thresh" min="0" max="255" value="128">
-      <label class="row"><input type="checkbox" id="fit"> 全体を収める</label>
-    </div>
-  </section>
+    <div class="line"></div>
 
-  <section>
-    <h2>設定</h2>
-    <div class="row"><span class="lbl">明るさ</span><input type="range" id="bright" min="0" max="7" value="3"></div>
-    <div class="row"><span class="lbl">スクロール速度</span><input type="range" id="speed" min="20" max="300" value="60" style="direction:rtl"></div>
-    <div class="row">
-      <button class="sub" data-conn data-cmd="/heart">ハート</button>
-      <button class="sub" data-conn data-cmd="/fill">全点灯</button>
-      <button class="sub" data-conn data-cmd="/clear">消灯</button>
-    </div>
-  </section>
+    <section class="block">
+      <h2>Text<span class="label">英数字・記号</span></h2>
+      <div class="row text-row">
+        <input id="text" type="text" placeholder="I♥U" maxlength="80">
+        <button id="sendText" data-conn>送信</button>
+      </div>
+      <div class="row" id="symbols"></div>
+    </section>
 
-  <section><div id="log"></div></section>
-</main>
+    <div class="line"></div>
+
+    <section class="block">
+      <h2>Draw<span class="label">お絵かき / 画像</span></h2>
+      <div class="panel"><div id="grid"></div></div>
+      <div class="row draw-tools">
+        <button id="sendDraw" data-conn>送信</button>
+        <label class="check"><input type="checkbox" id="live"> リアルタイム</label>
+        <span class="spacer"></span>
+        <button class="sub" id="clearDraw">クリア</button>
+        <button class="sub" id="invert">反転</button>
+        <button class="sub" id="pickImg">画像を読み込む</button>
+        <input type="file" id="file" accept="image/*" hidden>
+      </div>
+      <div class="rows" style="margin-top:1.25rem">
+        <div class="row">
+          <span class="lbl">しきい値</span>
+          <input type="range" id="thresh" min="0" max="255" value="128">
+          <label class="check"><input type="checkbox" id="fit"> 全体を収める</label>
+        </div>
+      </div>
+    </section>
+
+    <div class="line"></div>
+
+    <section class="block">
+      <h2>Settings<span class="label">設定</span></h2>
+      <div class="rows">
+        <div class="row"><span class="lbl">明るさ</span><input type="range" id="bright" min="0" max="7" value="3"></div>
+        <div class="row"><span class="lbl">スクロール速度</span><input type="range" id="speed" min="20" max="300" value="60" style="direction:rtl"></div>
+        <div class="row">
+          <span class="lbl">プリセット</span>
+          <button class="sub" data-conn data-cmd="/heart">ハート</button>
+          <button class="sub" data-conn data-cmd="/fill">全点灯</button>
+          <button class="sub" data-conn data-cmd="/clear">消灯</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="container">
+    <div id="log"></div>
+  </footer>
+</div>
 
 <script>
 const SVC = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
@@ -134,6 +284,7 @@ function setConnected(on) {
   document.querySelectorAll('[data-conn]').forEach(b => b.disabled = !on);
   $('status').textContent = on ? '接続中' : '未接続';
   $('connect').textContent = on ? '切断' : '接続';
+  document.body.classList.toggle('is-connected', on);
 }
 setConnected(false);
 
@@ -168,7 +319,7 @@ $('connect').onclick = async () => {
   if (rx) { rx.service.device.gatt.disconnect(); return; }
   if (!navigator.bluetooth) { alert('このブラウザは Web Bluetooth 非対応です。PC/Android の Chrome で開いてください。'); return; }
   try {
-    const dev = await navigator.bluetooth.requestDevice({ filters: [{ name: 'LED-Matrix' }], optionalServices: [SVC] });
+    const dev = await navigator.bluetooth.requestDevice({ filters: [{ name: 'ClouDot' }, { name: 'LED-Matrix' }], optionalServices: [SVC] });
     dev.addEventListener('gattserverdisconnected', () => { rx = null; setConnected(false); log('切断'); });
     const gatt = await dev.gatt.connect();
     const svc = await gatt.getPrimaryService(SVC);

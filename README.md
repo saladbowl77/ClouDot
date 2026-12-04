@@ -1,4 +1,4 @@
-# LED Matrix BLE
+# ClouDot (クラウドット)
 
 XIAO ESP32-C3 / C6 と AiP1640 (TM1640 互換) 8x16 LED マトリクスで作る、BLE で操作できる小さな LED 表示器です。
 ファームウェア (PlatformIO / Arduino) と、ブラウザから操作する Web Bluetooth コントローラ (`web/`) で構成されています。
@@ -43,7 +43,7 @@ C6 は公式 espressif32 プラットフォームの Arduino が未対応のた�
 
 ### Web コントローラ
 
-`web/index.html` を Chrome / Edge など Web Bluetooth 対応ブラウザで開き、`LED-Matrix` に接続します。
+`web/index.html` を Chrome / Edge など Web Bluetooth 対応ブラウザで開き、`ClouDot` に接続します。
 テキスト送信、ドット絵の描画、明るさ・向き・スクロールなどの設定ができます。
 Web Bluetooth は HTTPS (または localhost) でしか動かないので、公開する場合は HTTPS で配信してください。
 
@@ -55,7 +55,7 @@ npx wrangler deploy
 
 ### BLE プロトコル
 
-Nordic UART Service (NUS) 互換、デバイス名は `LED-Matrix` です。
+Nordic UART Service (NUS) 互換、デバイス名は `ClouDot` です。
 USB シリアルからも同じテキストコマンドを改行区切りで送れます。
 
 テキスト (ASCII と ♥★♪☺→ などの記号、UTF-8) を書き込むとそのまま表示し、収まらない場合はスクロールします。

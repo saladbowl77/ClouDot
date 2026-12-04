@@ -1,5 +1,5 @@
 // BLE だけの動作テスト (LEDマトリクス無し)
-// - "LED-Matrix-Test" という名前でアドバタイズするだけ
+// - "ClouDot-Test" という名前でアドバタイズするだけ
 // - 基板上のユーザーLEDがあれば (C6: GPIO15) 0.5秒ごとに点滅。C3 にはユーザーLEDが無いのでシリアルで確認
 // - シリアルに 1秒ごとに稼働時間を出す
 #include <Arduino.h>
@@ -27,11 +27,11 @@ void setup() {
   Serial.printf("boot (reset reason=%d)\n", (int)esp_reset_reason());
 
   Serial.println("ble init..."); Serial.flush();
-  BLEDevice::init("LED-Matrix-Test");
+  BLEDevice::init("ClouDot-Test");
   BLEServer *server = BLEDevice::createServer();
   server->setCallbacks(new ServerCB());
   BLEDevice::startAdvertising();
-  Serial.printf("BLE advertising: LED-Matrix-Test  addr=%s\n",
+  Serial.printf("BLE advertising: ClouDot-Test  addr=%s\n",
                 BLEDevice::getAddress().toString().c_str());
 }
 
