@@ -383,6 +383,7 @@ static void saveSettings() {
 #define NUS_RX      "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"  // 書き込み
 #define NUS_TX      "6E400003-B5A3-F393-E0A9-E50E24DCCA9E"  // 通知
 
+static BLEServer *bleServer = nullptr;
 static BLECharacteristic *txChar = nullptr;
 static volatile bool bleConnected = false;
 static volatile uint32_t bleIdleSince = 0;  // 未接続になった時刻 (自動オフ用)
@@ -429,9 +430,9 @@ static RxCB rxCB;
 static void setupBLE() {
   BLEDevice::init("ClouDot");
   BLEDevice::setMTU(247);
-  BLEServer *server = BLEDevice::createServer();
-  server->setCallbacks(&serverCB);
-  BLEService *svc = server->createService(NUS_SERVICE);
+  bleServer = BLEDevice::createServer();
+  bleServer->setCallbacks(&serverCB);
+  BLEService *svc = bleServer->createService(NUS_SERVICE);
   txChar = svc->createCharacteristic(NUS_TX, BLECharacteristic::PROPERTY_NOTIFY);
   BLECharacteristic *rx = svc->createCharacteristic(
       NUS_RX, BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR);
@@ -455,8 +456,17 @@ static void bleStart() {
 static void bleStop(bool notice = true) {
   if (!bleOn) return;
   bleOn = false;
-  bleConnected = false;
   txChar = nullptr;
+  // 接続が残ったまま deinit すると、後から来る切断イベントが解放済みのサーバーを触って
+  // ヒープが壊れ再起動する (コールドブート扱いで BLE オンに戻ってしまう)。先に切断を済ませる
+  if (bleConnected) {
+    for (auto &p : bleServer->getPeerDevices(false)) bleServer->disconnect(p.first);
+    uint32_t t0 = millis();
+    while (bleConnected && millis() - t0 < 1000) delay(10);
+    delay(50);
+  }
+  bleConnected = false;
+  bleServer = nullptr;
   BLEDevice::deinit(false);
   Serial.println("BLE off");
   if (notice) showNotice("BT", "OFF"); else present();
