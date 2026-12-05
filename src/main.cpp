@@ -626,6 +626,9 @@ static void idleSleep() {
 void setup() {
   setCpuFrequencyMhz(80);
   Serial.begin(115200);
+  // USB はつながっているがシリアルを誰も読んでいないと、送信バッファが詰まって println が
+  // 1回あたり最大2秒ブロックし、BLE で書き込むたびに表示が固まる。詰まったら待たずに捨てる
+  Serial.setTxTimeoutMs(0);
   pinMode(PIN_BTN, INPUT_PULLUP);
   gpio_hold_dis((gpio_num_t)PIN_DIN);
   gpio_hold_dis((gpio_num_t)PIN_SCLK);
